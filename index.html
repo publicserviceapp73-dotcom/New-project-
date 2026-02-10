@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sasta Bazaar Monitor</title>
+    
+    <link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIlNhc3RhIEJhemFhciBNb25pdG9yIiwKICAic2hvcnRfbmFtZSI6ICJNb25pdG9yIiwKICAic3RhcnRfdXJsIjogIi4iLAogICJkaXNwbGF5IjogInN0YW5kYWxvbmUiLAogICJiYWNrZ3JvdW5kX2NvbG9yIjogIiMwZjBmMGYiLAogICJ0aGVtZV9jb2xvciI6ICIjMDBlNjc2IiwKICAiaWNvbnMiOiBbCiAgICB7CiAgICAgICJzcmMiOiAiaHR0cHM6Ly9jZG4taWNvbnMtcG5nLmZsYXRpY29uLmNvbS81MTIvMzI1OS8zMjU5NDYxLnBuZyIsCiAgICAgICJzaXplcyI6ICI1MTJ4NTEyIiwKICAgICAgInR5cGUiOiAiaW1hZ2UvcG5nIgogICAgfQogIF0KfQ==">
+    <meta name="theme-color" content="#00e676">
+
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #000; color: #fff; text-align: center; padding: 20px; margin: 0; }
+        .card { background: #111; padding: 20px; border-radius: 15px; margin-bottom: 20px; border: 1px solid #222; }
+        #installBanner { display: none; background: #00e676; color: #000; padding: 15px; font-weight: bold; position: sticky; top: 0; z-index: 100; cursor: pointer; }
+        input { padding: 12px; width: 80%; border-radius: 8px; border: 1px solid #333; background: #222; color: #fff; margin-bottom: 15px; outline: none; }
+        button { padding: 12px; border-radius: 8px; border: none; cursor: pointer; font-weight: bold; width: 100%; transition: 0.2s; }
+        .btn-send { background: #ff1744; color: #fff; }
+        .btn-receive { background: #2979ff; color: #fff; width: auto; padding: 8px 15px; }
+        .room-item { background: #1a1a1a; padding: 12px; margin: 8px 0; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #333; }
+        #status { color: #ffeb3b; margin-top: 10px; font-size: 14px; }
+        .live-tag { color: #00e676; font-size: 12px; border: 1px solid #00e676; padding: 2px 5px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <div id="installBanner" onclick="installApp()">📥 অ্যাপ্লিকেশনটি মোবাইলে ইন্সটল করতে এখানে ক্লিক করুন</div>
+
+    <div class="card">
+        <h2 style="color: #00e676; margin-top: 0;">Sasta Bazaar Monitor</h2>
+        <input type="text" id="roomInput" placeholder="রুমের নাম লিখুন">
+        <button id="sendBtn" class="btn-send" onclick="startSending()">🔴 Start Broadcast</button>
+        <div id="status">সিস্টেম প্রস্তুত</div>
+    </div>
+
+    <div class="card">
+        <h3 style="text-align: left; margin: 0 0 10px 0;">লাইভ রুম লিস্ট:</h3>
+        <div id="roomList">খোঁজা হচ্ছে...</div>
+    </div>
+
+    <audio id="remoteAudio" autoplay playsinline></audio>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyATxne5IejhbvXQ4nRAI_ggfR1LzSrx1Fo",
+            authDomain: "sasta-bazaar-5a1f6.firebaseapp.com",
+            databaseURL: "https://sasta-bazaar-5a1f6-default-rtdb.firebaseio.com",
+            projectId: "sasta-bazaar-5a1f6",
+            storageBucket: "sasta-bazaar-5a1f6.firebasestorage.app",
+            messagingSenderId: "109171472455",
+            appId: "1:109171472455:web:e1a20952f4bcb56e0a5962",
+            measurementId: "G-ZCHYZL4LXN"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database().ref("active_monitoring_rooms");
+
+        const peer = new Peer({
+            config: {'iceServers': [
+                { url: 'stun:stun.l.google.com:19302' },
+                { url: 'stun:stun1.l.google.com:19302' }
+            ]}
+        });
+
+        // ফায়ারবেস থেকে রুম লিস্ট রিয়েল-টাইম রেন্ডার
+        db.on("value", (snapshot) => {
+            const listDiv = document.getElementById("roomList");
+            listDiv.innerHTML = "";
+            if (!snapshot.exists()) listDiv.innerHTML = "<span style='color:#555'>কোনো রুম সক্রিয় নেই</span>";
+            
+            snapshot.forEach((child) => {
+                const room = child.key;
+                const pId = child.val().peerId;
+                listDiv.innerHTML += `
+                    <div class="room-item">
+                        <span><span class="live-tag">LIVE</span> <b>${room}</b></span>
+                        <button class="btn-receive" onclick="startListening('${pId}')">কানেক্ট</button>
+                    </div>`;
+            });
+        });
+
+        // সেন্ডার মোড: অটো-অ্যানসার লজিক
+        async function startSending() {
+            const name = document.getElementById("roomInput").value;
+            if (!name) return alert("নাম দিন");
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                document.getElementById("sendBtn").style.background = "#444";
+                document.getElementById("sendBtn").innerText = "Broadcasting...";
+                document.getElementById("status").innerText = "সাউন্ড পাঠানো হচ্ছে...";
+
+                // যখনই কেউ কল করবে, কোনো পারমিশন ছাড়াই অটো-অ্যানসার হবে
+                peer.on('call', (call) => {
+                    call.answer(stream);
+                });
+
+                db.child(name).set({ peerId: peer.id, status: "live" });
+            } catch (err) {
+                alert("মাইক্রোফোন পারমিশন দিন!");
+            }
+        }
+
+        // রিসিভার মোড: ইনস্ট্যান্ট কানেক্ট
+        function startListening(remotePeerId) {
+            document.getElementById("status").innerText = "কানেক্ট হচ্ছে...";
+            const call = peer.call(remotePeerId, null); 
+            
+            call.on('stream', (stream) => {
+                const audio = document.getElementById("remoteAudio");
+                audio.srcObject = stream;
+                // ব্রাউজারের অটো-প্লে পলিসি বাইপাস করার চেষ্টা
+                audio.play().then(() => {
+                    document.getElementById("status").innerText = "🔊 লাইভ শোনা যাচ্ছে";
+                }).catch(() => {
+                    document.getElementById("status").innerHTML = "<button onclick='forcePlay()' style='background:#ffa000'>সাউন্ড শুনতে এখানে একবার ক্লিক করুন</button>";
+                });
+            });
+        }
+
+        function forcePlay() {
+            document.getElementById("remoteAudio").play();
+            document.getElementById("status").innerText = "🔊 লাইভ শোনা যাচ্ছে";
+        }
+
+        // PWA ইন্সটল লজিক
+        let deferredPrompt;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            document.getElementById('installBanner').style.display = 'block';
+        });
+
+        async function installApp() {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                deferredPrompt = null;
+                document.getElementById('installBanner').style.display = 'none';
+            }
+        }
+
+        if ('serviceWorker' in navigator) {
+            const swCode = 'self.addEventListener("fetch", e => e.respondWith(fetch(e.request)));';
+            const blob = new Blob([swCode], {type: 'text/javascript'});
+            navigator.serviceWorker.register(URL.createObjectURL(blob));
+        }
+    </script>
+</body>
+</html>
